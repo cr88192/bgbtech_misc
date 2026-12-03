@@ -106,6 +106,7 @@ typedef struct BTIC6A_DecodeContext_s BTIC6A_DecodeContext;
 
 struct BTIC6A_DecodeContext_s {
 	byte *cs;			//current position
+	byte *cse;			//end of input
 	byte *lcs;			//lst position
 
 	byte *cb_ram;
@@ -149,11 +150,16 @@ struct BTIC6A_DecodeContext_s {
 	byte acc_skip_l1;
 	byte acc_skip_l0;
 
+	byte acc_dcmt_l3;
+
 	byte acc_dcmz_l2;
 	byte acc_dcmz_l1;
 	byte acc_dcmz_l0;
 
-	byte pad1;
+	byte acc_dcmg_l1;
+	byte acc_dcmg_l0;
+
+	byte is_pframe;
 	byte pad2;
 
 	byte *ppbuf;
@@ -346,9 +352,7 @@ void BTIC6A_DecodeBlock3Pixels2xIndex(BTIC6A_DecodeContext *ctx,
 		{	cb0=btic6a_clamp255(cb0);	cb1=btic6a_clamp255(cb1);
 			cb2=btic6a_clamp255(cb2);	cb3=btic6a_clamp255(cb3);	}
 
-//		cu1=cu-112;		cv1=cv-112;
 		cu1=cu-120;		cv1=cv-120;
-//		if((cu1|cv1)&0xE0)
 		if((cu1|cv1)&0xF0)
 		{
 			if(cy0<12)		ca0=0;
@@ -391,14 +395,35 @@ void BTIC6A_DecodeBlock3Pixels2xIndex(BTIC6A_DecodeContext *ctx,
 	ct[0]=px; ct[1]=px;
 }
 
-void BTIC6A_DecodeBlock3Pixels4xIndex(BTIC6A_DecodeContext *ctx,
-	byte *cibase, int ystride, int ixi, int rot)
+#if 1
+
+void BTIC6A_DecodeScaleAbs2Yto4Y(byte *blki, byte *blko)
+{
+	blko[ 0]=blki[0];
+	blko[ 1]=((5*blki[0])+(3*blki[3]))>>3;
+	blko[ 3]=((5*blki[0])+(3*blki[1]))>>3;
+	blko[ 4]=((3*blki[0])+(5*blki[1]))>>3;
+	blko[ 5]=blki[1];
+	blko[ 6]=((5*blki[1])+(3*blki[2]))>>3;
+	blko[ 9]=((3*blki[1])+(5*blki[2]))>>3;
+	blko[10]=blki[2];
+	blko[11]=((3*blki[3])+(5*blki[2]))>>3;
+	blko[12]=((5*blki[3])+(3*blki[2]))>>3;
+	blko[14]=((3*blki[0])+(5*blki[3]))>>3;
+	blko[15]=blki[3];
+	blko[ 2]=((5*blko[3])+(3*blko[12]))>>3;
+	blko[ 7]=((5*blko[4])+(3*blko[11]))>>3;
+	blko[ 8]=((3*blko[4])+(5*blko[11]))>>3;
+	blko[13]=((3*blko[3])+(5*blko[12]))>>3;
+}
+
+void BTIC6A_DecodeBlock3Pixels2xAbs(BTIC6A_DecodeContext *ctx,
+	byte *cibase, int ystride, byte *cs_y, byte *cs_c, int rot)
 {
 	byte *cict[4];
 	byte *ctb;
 	u32 *ct;
 	u32 px;
-	byte *cs_y, *cs_c;
 	int cy0, cy1, cy2, cy3, cu, cv, cu1, cv1;
 	int cr0, cr1, cr2, cr3, crcl;
 	int cg0, cg1, cg2, cg3, cgcl;
@@ -407,22 +432,9 @@ void BTIC6A_DecodeBlock3Pixels4xIndex(BTIC6A_DecodeContext *ctx,
 	int msk;
 	int str1;
 
-	if(ixi&0x8000)
-	{
-		return;
-	}
-
-	msk=ctx->msk_2x2;
-	cs_y=ctx->cb_2x2_y+((ixi&msk)*4);
-	cs_c=ctx->cb_2x2_c+((ixi&msk)*2);
-	
 	cy0=cs_y[0];	cy1=cs_y[1];
 	cy2=cs_y[2];	cy3=cs_y[3];
 	cu=cs_c[0];		cv=cs_c[1];
-	cy0=((ctx->clr_y)+cy0)&255;		cy1=(cy0+cy1)&255;
-	cy2=(cy1+cy2)&255;				cy3=(cy2+cy3)&255;
-	cu=((ctx->clr_u)+cu)&255;		cv=((ctx->clr_v)+cv)&255;
-	ctx->clr_y=(byte)cy3;	ctx->clr_u=(byte)cu;	ctx->clr_v=(byte)cv;
 	
 	cu1=((cu-128)*2);				cv1=((cv-128)*2);
 	cb0=cy0+cu1;	cr0=cy0+cv1;	cb1=cy1+cu1;	cr1=cy1+cv1;
@@ -448,9 +460,196 @@ void BTIC6A_DecodeBlock3Pixels4xIndex(BTIC6A_DecodeContext *ctx,
 		{	cb0=btic6a_clamp255(cb0);	cb1=btic6a_clamp255(cb1);
 			cb2=btic6a_clamp255(cb2);	cb3=btic6a_clamp255(cb3);	}
 
-//		cu1=cu-112;		cv1=cv-112;
 		cu1=cu-120;		cv1=cv-120;
-//		if((cu1|cv1)&0xE0)
+		if((cu1|cv1)&0xF0)
+		{
+			if(cy0<12)		ca0=0;
+			if(cy1<12)		ca1=0;
+			if(cy2<12)		ca2=0;
+			if(cy3<12)		ca3=0;
+		}
+	}
+	
+	ctb=cibase+2*ystride;
+	cict[bt6a_rotab[rot+ 0]]=cibase+0;
+	cict[bt6a_rotab[rot+ 4]]=cibase+2*4;
+	cict[bt6a_rotab[rot+ 8]]=ctb;
+	cict[bt6a_rotab[rot+12]]=ctb+2*4;
+
+	str1=ystride>>2;
+	
+	ct=(u32 *)(cict[0]);
+	BTIC6A_DecodeCheckOutputRange(ctx, ct);
+	px=cb0|(cg0<<8)|(cr0<<16)|(ca0<<24);
+	ct[0]=px; ct[1]=px; ct+=str1;
+	ct[0]=px; ct[1]=px;
+	
+	ct=(u32 *)(cict[1]);
+	BTIC6A_DecodeCheckOutputRange(ctx, ct);
+	px=cb1|(cg1<<8)|(cr1<<16)|(ca1<<24);
+	ct[0]=px; ct[1]=px; ct+=str1;
+	ct[0]=px; ct[1]=px;
+	
+	ct=(u32 *)(cict[2]);
+	BTIC6A_DecodeCheckOutputRange(ctx, ct);
+	px=cb2|(cg2<<8)|(cr2<<16)|(ca2<<24);
+	ct[0]=px; ct[1]=px; ct+=str1;
+	ct[0]=px; ct[1]=px;
+	
+	ct=(u32 *)(cict[3]);
+	BTIC6A_DecodeCheckOutputRange(ctx, ct);
+	px=cb3|(cg3<<8)|(cr3<<16)|(ca3<<24);
+	ct[0]=px; ct[1]=px; ct+=str1;
+	ct[0]=px; ct[1]=px;
+}
+
+void BTIC6A_DecodeBlock3Pixels4xAbs(BTIC6A_DecodeContext *ctx,
+	byte *cibase, int ystride, byte *cs_y, byte *cs_c, int rot)
+{
+	byte *cict[4];
+	byte csa_y[16];
+	byte *ctb;
+	int cy_s0, cy_f0, cy0;
+	int cy_s1, cy_f1, cy1;
+	int cy_s2, cy_f2, cy2;
+	int cy_s3, cy_f3, cy3;
+	int cu_s, cu_f;
+	int cv_s, cv_f;
+	int xst4, yst4;
+	int icy, icu, icv;
+
+	yst4=ystride*4;
+	xst4=4*4;
+
+	BTIC6A_DecodeScaleAbs2Yto4Y(cs_y, csa_y);
+
+	ctb=cibase+yst4;
+	cict[bt6a_rotab[rot+ 0]]=cibase+0;
+	cict[bt6a_rotab[rot+ 4]]=cibase+xst4;
+	cict[bt6a_rotab[rot+ 8]]=ctb;
+	cict[bt6a_rotab[rot+12]]=ctb+xst4;
+	
+	BTIC6A_DecodeBlock3Pixels2xAbs(ctx,
+		cict[0], ystride, csa_y+ 0, cs_c, bt6a_rttab[rot+ 0]);
+	BTIC6A_DecodeBlock3Pixels2xAbs(ctx,
+		cict[1], ystride, csa_y+ 4, cs_c, bt6a_rttab[rot+ 4]);
+	BTIC6A_DecodeBlock3Pixels2xAbs(ctx,
+		cict[2], ystride, csa_y+ 8, cs_c, bt6a_rttab[rot+ 8]);
+	BTIC6A_DecodeBlock3Pixels2xAbs(ctx,
+		cict[3], ystride, csa_y+12, cs_c, bt6a_rttab[rot+12]);
+}
+
+void BTIC6A_DecodeBlock3Pixels8xAbs(BTIC6A_DecodeContext *ctx,
+	byte *cibase, int ystride, byte *cs_y, byte *cs_c, int rot)
+{
+	byte *cict[4];
+	byte csa_y[16];
+	byte csa_c[8];
+	byte *ctb;
+	int cy_s0, cy_f0;
+	int cy_s1, cy_f1;
+	int cy_s2, cy_f2;
+	int cy_s3, cy_f3;
+	int cu_s, cu_f;
+	int cv_s, cv_f;
+	int xst4, yst4;
+
+	yst4=ystride*8;
+	xst4=8*4;
+
+	BTIC6A_DecodeScaleAbs2Yto4Y(cs_y, csa_y);
+
+	ctb=cibase+yst4;
+	cict[bt6a_rotab[rot+ 0]]=cibase+0;
+	cict[bt6a_rotab[rot+ 4]]=cibase+xst4;
+	cict[bt6a_rotab[rot+ 8]]=ctb;
+	cict[bt6a_rotab[rot+12]]=ctb+xst4;
+	
+	BTIC6A_DecodeBlock3Pixels4xAbs(ctx,
+		cict[0], ystride, csa_y+ 0, cs_c, bt6a_rttab[rot+ 0]);
+	BTIC6A_DecodeBlock3Pixels4xAbs(ctx,
+		cict[1], ystride, csa_y+ 4, cs_c, bt6a_rttab[rot+ 4]);
+	BTIC6A_DecodeBlock3Pixels4xAbs(ctx,
+		cict[2], ystride, csa_y+ 8, cs_c, bt6a_rttab[rot+ 8]);
+	BTIC6A_DecodeBlock3Pixels4xAbs(ctx,
+		cict[3], ystride, csa_y+12, cs_c, bt6a_rttab[rot+12]);
+}
+#endif
+
+#if 1
+void BTIC6A_DecodeBlock3Pixels4xIndex(BTIC6A_DecodeContext *ctx,
+	byte *cibase, int ystride, int ixi, int rot)
+{
+	byte csa_yc[6];
+	byte *cict[4];
+	byte *ctb;
+	u32 *ct;
+	u32 px;
+	byte *cs_y, *cs_c;
+	int cy0, cy1, cy2, cy3, cu, cv, cu1, cv1;
+	int cr0, cr1, cr2, cr3, crcl;
+	int cg0, cg1, cg2, cg3, cgcl;
+	int cb0, cb1, cb2, cb3, cbcl;
+	int ca0, ca1, ca2, ca3;
+	int msk;
+	int str1;
+
+	if(ixi&0x8000)
+	{
+		return;
+	}
+
+	msk=ctx->msk_2x2;
+	cs_y=ctx->cb_2x2_y+((ixi&msk)*4);
+	cs_c=ctx->cb_2x2_c+((ixi&msk)*2);
+
+#if 1
+	cy0=cs_y[0];	cy1=cs_y[1];
+	cy2=cs_y[2];	cy3=cs_y[3];
+	cu=cs_c[0];		cv=cs_c[1];
+	cy0=((ctx->clr_y)+cy0)&255;		cy1=(cy0+cy1)&255;
+	cy2=(cy1+cy2)&255;				cy3=(cy2+cy3)&255;
+	cu=((ctx->clr_u)+cu)&255;		cv=((ctx->clr_v)+cv)&255;
+	ctx->clr_y=(byte)cy3;	ctx->clr_u=(byte)cu;	ctx->clr_v=(byte)cv;
+
+#if 1
+//	if(ixi&0x3000)
+	if((ixi&0x3000) && !(msk&0x3000))
+	{
+		csa_yc[0]=cy0;	csa_yc[1]=cy1;
+		csa_yc[2]=cy2;	csa_yc[3]=cy3;
+		csa_yc[4]=cu;	csa_yc[5]=cv;
+		BTIC6A_DecodeBlock3Pixels4xAbs(ctx, cibase, ystride,
+			csa_yc+0, csa_yc+4, rot);
+		return;
+	}
+#endif
+	
+	cu1=((cu-128)*2);				cv1=((cv-128)*2);
+	cb0=cy0+cu1;	cr0=cy0+cv1;	cb1=cy1+cu1;	cr1=cy1+cv1;
+	cb2=cy2+cu1;	cr2=cy2+cv1;	cb3=cy3+cu1;	cr3=cy3+cv1;
+	cg0=(8*cy0-cr0*3-cb0)>>2;		cg1=(8*cy1-cr1*3-cb1)>>2;
+	cg2=(8*cy2-cr2*3-cb2)>>2;		cg3=(8*cy3-cr3*3-cb3)>>2;
+	
+	crcl=(cr0|cr1|cr2|cr3)&(~255);
+	cgcl=(cg0|cg1|cg2|cg3)&(~255);
+	cbcl=(cb0|cb1|cb2|cb3)&(~255);
+	ca0=255;	ca1=255;
+	ca2=255;	ca3=255;
+
+	if(crcl|cgcl|cbcl)
+	{
+		if(crcl)
+		{	cr0=btic6a_clamp255(cr0);	cr1=btic6a_clamp255(cr1);
+			cr2=btic6a_clamp255(cr2);	cr3=btic6a_clamp255(cr3);	}
+		if(cgcl)
+		{	cg0=btic6a_clamp255(cg0);	cg1=btic6a_clamp255(cg1);
+			cg2=btic6a_clamp255(cg2);	cg3=btic6a_clamp255(cg3);	}
+		if(cbcl)
+		{	cb0=btic6a_clamp255(cb0);	cb1=btic6a_clamp255(cb1);
+			cb2=btic6a_clamp255(cb2);	cb3=btic6a_clamp255(cb3);	}
+
+		cu1=cu-120;		cv1=cv-120;
 		if((cu1|cv1)&0xF0)
 		{
 			if(cy0<12)		ca0=0;
@@ -499,11 +698,15 @@ void BTIC6A_DecodeBlock3Pixels4xIndex(BTIC6A_DecodeContext *ctx,
 	ct[0]=px; ct[1]=px; ct[2]=px; ct[3]=px; ct+=str1;
 	ct[0]=px; ct[1]=px; ct[2]=px; ct[3]=px; ct+=str1;
 	ct[0]=px; ct[1]=px; ct[2]=px; ct[3]=px;
+#endif
 }
+#endif
 
+#if 1
 void BTIC6A_DecodeBlock3Pixels8xIndex(BTIC6A_DecodeContext *ctx,
 	byte *cibase, int ystride, int ixi, int rot)
 {
+	byte csa_yc[6];
 	byte *cict[4];
 	u32 pxa[4];
 	byte *ctb;
@@ -526,7 +729,8 @@ void BTIC6A_DecodeBlock3Pixels8xIndex(BTIC6A_DecodeContext *ctx,
 	msk=ctx->msk_2x2;
 	cs_y=ctx->cb_2x2_y+((ixi&msk)*4);
 	cs_c=ctx->cb_2x2_c+((ixi&msk)*2);
-	
+
+#if 1
 	cy0=cs_y[0];	cy1=cs_y[1];
 	cy2=cs_y[2];	cy3=cs_y[3];
 	cu=cs_c[0];		cv=cs_c[1];
@@ -534,7 +738,19 @@ void BTIC6A_DecodeBlock3Pixels8xIndex(BTIC6A_DecodeContext *ctx,
 	cy2=(cy1+cy2)&255;				cy3=(cy2+cy3)&255;
 	cu=((ctx->clr_u)+cu)&255;		cv=((ctx->clr_v)+cv)&255;
 	ctx->clr_y=(byte)cy3;	ctx->clr_u=(byte)cu;	ctx->clr_v=(byte)cv;
-	
+
+#if 1
+	if((ixi&0x3000) && !(msk&0x3000))
+	{
+		csa_yc[0]=cy0;	csa_yc[1]=cy1;
+		csa_yc[2]=cy2;	csa_yc[3]=cy3;
+		csa_yc[4]=cu;	csa_yc[5]=cv;
+		BTIC6A_DecodeBlock3Pixels8xAbs(ctx, cibase, ystride,
+			csa_yc+0, csa_yc+4, rot);
+		return;
+	}
+#endif
+
 	cu1=((cu-128)*2);				cv1=((cv-128)*2);
 	cb0=cy0+cu1;	cr0=cy0+cv1;	cb1=cy1+cu1;	cr1=cy1+cv1;
 	cb2=cy2+cu1;	cr2=cy2+cv1;	cb3=cy3+cu1;	cr3=cy3+cv1;
@@ -559,9 +775,7 @@ void BTIC6A_DecodeBlock3Pixels8xIndex(BTIC6A_DecodeContext *ctx,
 		{	cb0=btic6a_clamp255(cb0);	cb1=btic6a_clamp255(cb1);
 			cb2=btic6a_clamp255(cb2);	cb3=btic6a_clamp255(cb3);	}
 
-//		cu1=cu-112;		cv1=cv-112;
 		cu1=cu-120;		cv1=cv-120;
-//		if((cu1|cv1)&0xE0)
 		if((cu1|cv1)&0xF0)
 		{
 			if(cy0<12)		ca0=0;
@@ -620,7 +834,9 @@ void BTIC6A_DecodeBlock3Pixels8xIndex(BTIC6A_DecodeContext *ctx,
 		ct[4]=px; ct[5]=px; ct[6]=px; ct[7]=px;
 		ct+=str1;
 	}
+#endif
 }
+#endif
 
 void BTIC6A_DecodeBlock3PixelsIndex(BTIC6A_DecodeContext *ctx,
 	byte *cibase, int ystride, int ixi, int rot)
@@ -697,9 +913,7 @@ void BTIC6A_DecodeBlock3PixelsIndex(BTIC6A_DecodeContext *ctx,
 		{	cb0=btic6a_clamp255(cb0);	cb1=btic6a_clamp255(cb1);
 			cb2=btic6a_clamp255(cb2);	cb3=btic6a_clamp255(cb3);	}
 
-//		cu1=cu-112;		cv1=cv-112;
 		cu1=cu-120;		cv1=cv-120;
-//		if((cu1|cv1)&0xE0)
 		if((cu1|cv1)&0xF0)
 		{
 			if(cy0<12)		ca0=0;
@@ -1078,6 +1292,60 @@ void BTIC6A_DecodeBlock0PixelsIndex(BTIC6A_DecodeContext *ctx,
 		cibase+i, pibase+i, ystride, csi[3], bt6a_rttab[rot+12]);
 }
 
+void BTIC6A_DecodeBlockSoftenLeft(BTIC6A_DecodeContext *ctx,
+	byte *cibase, int ystride)
+{
+	byte *ct;
+	int y;
+	
+	ct=cibase;
+	for(y=0; y<16; y++)
+	{
+		ct[0]=((3*ct[-4])+(1*ct[ 0]))>>2;
+		ct[1]=((3*ct[-3])+(1*ct[ 1]))>>2;
+		ct[2]=((3*ct[-2])+(1*ct[ 2]))>>2;
+
+		ct[4]=((2*ct[-4])+(2*ct[ 4]))>>2;
+		ct[5]=((2*ct[-3])+(2*ct[ 5]))>>2;
+		ct[6]=((2*ct[-2])+(2*ct[ 6]))>>2;
+
+		ct[ 8]=((1*ct[-4])+(3*ct[ 8]))>>2;
+		ct[ 9]=((1*ct[-3])+(3*ct[ 9]))>>2;
+		ct[10]=((1*ct[-2])+(3*ct[10]))>>2;
+
+		ct+=ystride;
+	}
+}
+
+void BTIC6A_DecodeBlockSoftenTop(BTIC6A_DecodeContext *ctx,
+	byte *cibase, int ystride)
+{
+	byte *ct_n1;
+	byte *ct_p0;
+	byte *ct_p1;
+	byte *ct_p2;
+	int x;
+	
+	ct_n1=cibase-ystride;
+	ct_p0=cibase;
+	ct_p1=cibase+ystride;
+	ct_p2=ct_p1+ystride;
+	for(x=0; x<16; x++)
+	{
+		ct_p0[0]=((3*ct_n1[0])+(1*ct_p0[0]))>>2;
+		ct_p0[1]=((3*ct_n1[1])+(1*ct_p0[1]))>>2;
+		ct_p0[2]=((3*ct_n1[2])+(1*ct_p0[2]))>>2;
+		ct_p1[0]=((2*ct_n1[0])+(2*ct_p1[0]))>>2;
+		ct_p1[1]=((2*ct_n1[1])+(2*ct_p1[1]))>>2;
+		ct_p1[2]=((2*ct_n1[2])+(2*ct_p1[2]))>>2;
+		ct_p2[0]=((1*ct_n1[0])+(3*ct_p2[0]))>>2;
+		ct_p2[1]=((1*ct_n1[1])+(3*ct_p2[1]))>>2;
+		ct_p2[2]=((1*ct_n1[2])+(3*ct_p2[2]))>>2;
+		ct_n1+=4;	ct_p0+=4;
+		ct_p1+=4;	ct_p2+=4;
+	}
+}
+
 void BTIC6A_DecodeMacroblockPixelsIndex(BTIC6A_DecodeContext *ctx, int ixi)
 {
 	byte *cimg, *cibase;
@@ -1103,6 +1371,19 @@ void BTIC6A_DecodeMacroblockPixelsIndex(BTIC6A_DecodeContext *ctx, int ixi)
 	cibase=cimg+(by*xs+bx)*4;
 	pibase=pimg+(py*xs+px)*4;
 	BTIC6A_DecodeBlock0PixelsIndex(ctx, cibase, pibase, ystride, ixi, 0);
+
+#if 0
+	if(!ctx->is_pframe)
+	{
+		if(((ixi&0xC000)==0x4000) || (ixi==0xFFFF))
+		{
+			if(bx)
+				{ BTIC6A_DecodeBlockSoftenLeft(ctx, cibase, ystride); }
+			if(by)
+				{ BTIC6A_DecodeBlockSoftenTop(ctx, cibase, ystride); }
+		}
+	}
+#endif
 }
 
 #ifndef BTIC6A_ENABLE_DECLINT
@@ -1229,15 +1510,18 @@ int BTIC6A_DecodeMacroblockL3(BTIC6A_DecodeContext *ctx, byte **rcs)
 	if(ctx->acc_dcom_l3)
 	{
 		ix2=ctx->rov_2x2;
-		ctx->rov_2x2=(ctx->rov_2x2+1)&0x3FFF;
+		ctx->rov_2x2=(ctx->rov_2x2+1)&0x0FFF;
 		j=ix2&(ctx->msk_2x2);
 		ct_y=ctx->cb_2x2_y+(j*4);
 		ct_c=ctx->cb_2x2_c+(j*2);
 
-		k=ctx->acc_dcom_l3;
-		ctx->acc_dcom_l3=(byte)((k>=8)?(k-4):0);
+//		k=ctx->acc_dcom_l3;
+//		ctx->acc_dcom_l3=(byte)((k>=8)?(k-4):0);
 
-		if((k&3)==0)
+		k=ctx->acc_dcmt_l3;
+		ctx->acc_dcom_l3--;
+
+		if(k==0)
 		{
 			ct_y[0]=cs[0];
 			ct_y[1]=cs[1];
@@ -1247,7 +1531,7 @@ int BTIC6A_DecodeMacroblockL3(BTIC6A_DecodeContext *ctx, byte **rcs)
 			ct_c[1]=cs[5];
 			cs+=6;
 		}else
-			if((k&3)==1)
+			if(k==1)
 		{
 			ct_y[0]=((cs[0]&15)-8)<<2;
 			ct_y[1]=((cs[0]>>4)-8)<<2;
@@ -1257,7 +1541,7 @@ int BTIC6A_DecodeMacroblockL3(BTIC6A_DecodeContext *ctx, byte **rcs)
 			ct_c[1]=((cs[2]>>4)-8)<<2;
 			cs+=3;
 		}else
-			if((k&3)==2)
+			if(k==2)
 		{
 			tg=btpic_getu32(cs);
 			j=tg&3;
@@ -1269,6 +1553,7 @@ int BTIC6A_DecodeMacroblockL3(BTIC6A_DecodeContext *ctx, byte **rcs)
 			ct_c[1]=(((tg>>27)&31)-16)<<j;
 			cs+=4;
 		}else
+			if(k==3)
 		{
 			ct_y[0]=((cs[0]&15)-8)<<3;
 			ct_y[1]=((cs[0]>>4)-8)<<3;
@@ -1277,6 +1562,25 @@ int BTIC6A_DecodeMacroblockL3(BTIC6A_DecodeContext *ctx, byte **rcs)
 			ct_c[0]=((cs[2]&15)-8)<<3;
 			ct_c[1]=((cs[2]>>4)-8)<<3;
 			cs+=3;
+		}else
+			if(k==4)
+		{
+			tg=btpic_getu16(cs);
+			j=(tg&1)<<1;
+			ct_y[0]=(((tg>> 1)&31)-16)<<j;
+			ct_y[1]=0;
+			ct_y[2]=0;
+			ct_y[3]=0;
+			ct_c[0]=(((tg>> 6)&31)-16)<<j;
+			ct_c[1]=(((tg>>11)&31)-16)<<j;
+			cs+=2;
+		}else
+			if(k==5)
+		{
+			ct_y[0]=cs[0];	ct_y[1]=0;
+			ct_y[2]=0;		ct_y[3]=0;
+			ct_c[0]=0;		ct_c[1]=0;
+			cs++;
 		}
 		
 		*rcs=cs;
@@ -1290,7 +1594,6 @@ int BTIC6A_DecodeMacroblockL3(BTIC6A_DecodeContext *ctx, byte **rcs)
 		cs++;
 
 		ix0=((tg>>1)&127);
-//		ix1=(ix0*15)>>4;
 		ix1=(ix0*7)>>3;
 		ix0=(ix0+ctx->strov_2x2)&127;
 		ix1=(ix1+ctx->strov_2x2)&127;
@@ -1314,7 +1617,7 @@ int BTIC6A_DecodeMacroblockL3(BTIC6A_DecodeContext *ctx, byte **rcs)
 			cs+=5;
 
 			ix2=ctx->rov_2x2;
-			ctx->rov_2x2=(ctx->rov_2x2+1)&0x3FFF;
+			ctx->rov_2x2=(ctx->rov_2x2+1)&0x0FFF;
 			j=ix2&(ctx->msk_2x2);
 			ct_y=ctx->cb_2x2_y+(j*4);
 			ct_c=ctx->cb_2x2_c+(j*2);
@@ -1332,7 +1635,7 @@ int BTIC6A_DecodeMacroblockL3(BTIC6A_DecodeContext *ctx, byte **rcs)
 		}else
 		{
 			cs+=2;
-			ix2=(ctx->rov_2x2-(((tg>>4)&4095)+1))&0x3FFF;
+			ix2=(ctx->rov_2x2-(((tg>>4)&4095)+1))&0x0FFF;
 			BTIC6A_DecodeLintCheckIndexL3(ctx, ix2);
 
 			j=ix2&(ctx->msk_2x2);
@@ -1340,13 +1643,11 @@ int BTIC6A_DecodeMacroblockL3(BTIC6A_DecodeContext *ctx, byte **rcs)
 			cs_c=ctx->cb_2x2_c+(j*2);
 
 			ix2=ctx->rov_2x2;
-			ctx->rov_2x2=(ctx->rov_2x2+1)&0x3FFF;
+			ctx->rov_2x2=(ctx->rov_2x2+1)&0x0FFF;
 			j=ix2&(ctx->msk_2x2);
 			ct_y=ctx->cb_2x2_y+(j*4);
 			ct_c=ctx->cb_2x2_c+(j*2);
 
-//			memcpy(ct_y, cs_y, 4);
-//			memcpy(ct_c, cs_c, 2);
 			btpic_setu32(ct_y, btpic_getu32(cs_y));
 			btpic_setu16(ct_c, btpic_getu16(cs_c));
 
@@ -1363,7 +1664,7 @@ int BTIC6A_DecodeMacroblockL3(BTIC6A_DecodeContext *ctx, byte **rcs)
 		if(!(tg&0x08))
 		{
 			cs+=2;
-			ix2=(ctx->rov_2x2-(((tg>>4)&4095)+1))&0x3FFF;
+			ix2=(ctx->rov_2x2-(((tg>>4)&4095)+1))&0x0FFF;
 			ctx->strov_2x2--;
 			ctx->stf_2x2[ctx->strov_2x2&127]=(u16)ix2;
 
@@ -1375,7 +1676,7 @@ int BTIC6A_DecodeMacroblockL3(BTIC6A_DecodeContext *ctx, byte **rcs)
 			cs+=5;
 
 			ix2=ctx->rov_2x2;
-			ctx->rov_2x2=(ctx->rov_2x2+1)&0x3FFF;
+			ctx->rov_2x2=(ctx->rov_2x2+1)&0x0FFF;
 			j=ix2&(ctx->msk_2x2);
 			ct_y=ctx->cb_2x2_y+(j*4);
 			ct_c=ctx->cb_2x2_c+(j*2);
@@ -1394,14 +1695,26 @@ int BTIC6A_DecodeMacroblockL3(BTIC6A_DecodeContext *ctx, byte **rcs)
 		if(!(tg&0x08))
 	{
 		cs++;
-		ctx->acc_dcom_l3=((tg>>4)&15)+4;
+//		ctx->acc_dcom_l3=((tg>>4)&15)+4;
+		ctx->acc_dcom_l3=((tg>>6)&3)+1;
+		ctx->acc_dcmt_l3=(tg>>4)&3;
+		ix2=BTIC6A_DecodeMacroblockL3(ctx, &cs);
+		*rcs=cs;
+		BTIC6A_DecodeLintCheckIndexL3(ctx, ix2);
+		return(ix2);
+	}else
+		if(!(tg&0x10))
+	{
+		cs++;
+//		ctx->acc_dcom_l3=((tg>>4)&15)+4;
+		ctx->acc_dcom_l3=((tg>>6)&3)+1;
+		ctx->acc_dcmt_l3=((tg>>5)&1)+4;
 		ix2=BTIC6A_DecodeMacroblockL3(ctx, &cs);
 		*rcs=cs;
 		BTIC6A_DecodeLintCheckIndexL3(ctx, ix2);
 		return(ix2);
 	}
 
-//	__debugbreak();
 	btic6a_dbgfault_0
 	return(0);
 }
@@ -1457,7 +1770,6 @@ int BTIC6A_DecodeMacroblockL2(BTIC6A_DecodeContext *ctx, byte **rcs)
 	{
 		cs++;
 		ix0=((tg>>1)&127);
-//		ix1=(ix0*15)>>4;
 		ix1=(ix0*7)>>3;
 		ix0=(ix0+ctx->strov_4x4)&127;
 		ix1=(ix1+ctx->strov_4x4)&127;
@@ -1505,7 +1817,7 @@ int BTIC6A_DecodeMacroblockL2(BTIC6A_DecodeContext *ctx, byte **rcs)
 		}else
 		{
 			cs+=2;
-			ix2=(ctx->rov_2x2-(((tg>>4)&4095)+1))&0x3FFF;
+			ix2=(ctx->rov_2x2-(((tg>>4)&4095)+1))&0x0FFF;
 			ix2|=0x4000;
 			ctx->strov_4x4--;
 			ctx->stf_4x4[ctx->strov_4x4&127]=(u16)ix2;
@@ -1527,7 +1839,6 @@ int BTIC6A_DecodeMacroblockL2(BTIC6A_DecodeContext *ctx, byte **rcs)
 			return(ix2);
 		}else
 		{
-//			__debugbreak();
 			btic6a_dbgfault_0
 		}
 	}else
@@ -1540,7 +1851,6 @@ int BTIC6A_DecodeMacroblockL2(BTIC6A_DecodeContext *ctx, byte **rcs)
 			ctx->acc_dcmz_l2=0;
 		}else
 		{
-//			__debugbreak();
 			btic6a_dbgfault_0
 		}
 		ix4=BTIC6A_DecodeMacroblockL2(ctx, &cs);
@@ -1556,15 +1866,14 @@ int BTIC6A_DecodeMacroblockL2(BTIC6A_DecodeContext *ctx, byte **rcs)
 			ctx->acc_dcmz_l2=1;
 		}else
 		{
-//			__debugbreak();
-			btic6a_dbgfault_0
+//			btic6a_dbgfault_0
+			/* Gradient Mode, Ignore for L2 for now. */
 		}
 		ix4=BTIC6A_DecodeMacroblockL2(ctx, &cs);
 		*rcs=cs;
 		return(ix4);
 	}
 
-//	__debugbreak();
 	btic6a_dbgfault_0
 	return(0);
 }
@@ -1596,7 +1905,8 @@ int BTIC6A_DecodeMacroblockL1(BTIC6A_DecodeContext *ctx, byte **rcs)
 		if(ctx->acc_dcmz_l1)
 		{
 			ix4=BTIC6A_DecodeMacroblockL3(ctx, &cs);
-			ix4|=0x4000;
+//			ix4|=0x4000;
+			ix4|=0x4000|((ctx->acc_dcmg_l1&3)<<12);
 			*rcs=cs;
 			return(ix4);
 		}
@@ -1616,7 +1926,6 @@ int BTIC6A_DecodeMacroblockL1(BTIC6A_DecodeContext *ctx, byte **rcs)
 	{
 		cs++;
 		ix0=((tg>>1)&127);
-//		ix1=(ix0*15)>>4;
 		ix1=(ix0*7)>>3;
 		ix0=(ix0+ctx->strov_8x8)&127;
 		ix1=(ix1+ctx->strov_8x8)&127;
@@ -1665,8 +1974,9 @@ int BTIC6A_DecodeMacroblockL1(BTIC6A_DecodeContext *ctx, byte **rcs)
 		}else
 		{
 			cs+=2;
-			ix2=(ctx->rov_2x2-(((tg>>4)&4095)+1))&0x3FFF;
-			ix2|=0x4000;
+			ix2=(ctx->rov_2x2-(((tg>>4)&4095)+1))&0x0FFF;
+//			ix2|=0x4000;
+			ix2|=0x4000|((ctx->acc_dcmg_l1&3)<<12);
 			ctx->strov_8x8--;
 			ctx->stf_8x8[ctx->strov_8x8&127]=(u16)ix2;
 			*rcs=cs;
@@ -1687,7 +1997,6 @@ int BTIC6A_DecodeMacroblockL1(BTIC6A_DecodeContext *ctx, byte **rcs)
 			return(ix2);
 		}else
 		{
-//			__debugbreak();
 			btic6a_dbgfault_0
 		}
 	}else
@@ -1714,15 +2023,16 @@ int BTIC6A_DecodeMacroblockL1(BTIC6A_DecodeContext *ctx, byte **rcs)
 			ctx->acc_dcmz_l1=1;
 		}else
 		{
-//			__debugbreak();
-			btic6a_dbgfault_0
+//			ctx->acc_dcom_l1=((tg>>6)&3)+1;
+//			ctx->acc_dcmz_l1=3;
+			ctx->acc_dcmg_l1=((tg>>6)&3);
+			if(ctx->msk_2x2&0x3000)
+				ctx->acc_dcmg_l1=0;
 		}
 		ix4=BTIC6A_DecodeMacroblockL1(ctx, &cs);
 		*rcs=cs;
 		return(ix4);
 	}
-
-//	__debugbreak();
 	btic6a_dbgfault_0
 	return(0);
 }
@@ -1754,7 +2064,8 @@ int BTIC6A_DecodeMacroblockL0(BTIC6A_DecodeContext *ctx, byte **rcs)
 		if(ctx->acc_dcmz_l0)
 		{
 			ix4=BTIC6A_DecodeMacroblockL3(ctx, &cs);
-			ix4|=0x4000;
+//			ix4|=0x4000;
+			ix4|=0x4000|((ctx->acc_dcmg_l0&3)<<12);
 			*rcs=cs;
 			return(ix4);
 		}
@@ -1777,7 +2088,6 @@ int BTIC6A_DecodeMacroblockL0(BTIC6A_DecodeContext *ctx, byte **rcs)
 	{
 		cs++;
 		ix0=((tg>>1)&127);
-//		ix1=(ix0*15)>>4;
 		ix1=(ix0*7)>>3;
 		ix0=(ix0+ctx->strov_16x16)&127;
 		ix1=(ix1+ctx->strov_16x16)&127;
@@ -1798,7 +2108,6 @@ int BTIC6A_DecodeMacroblockL0(BTIC6A_DecodeContext *ctx, byte **rcs)
 		}else
 			if(!(tg&0x04))
 		{
-//			__debugbreak();
 			btic6a_dbgfault_0
 		}else
 			if(!(tg&0x08))
@@ -1810,8 +2119,9 @@ int BTIC6A_DecodeMacroblockL0(BTIC6A_DecodeContext *ctx, byte **rcs)
 		}else
 		{
 			cs+=2;
-			ix2=(ctx->rov_2x2-(((tg>>4)&4095)+1))&0x3FFF;
-			ix2|=0x4000;
+			ix2=(ctx->rov_2x2-(((tg>>4)&4095)+1))&0x0FFF;
+//			ix2|=0x4000;
+			ix2|=0x4000|((ctx->acc_dcmg_l0&3)<<12);
 			ctx->strov_16x16--;
 			ctx->stf_16x16[ctx->strov_16x16&127]=(u16)ix2;
 			*rcs=cs;
@@ -1832,7 +2142,6 @@ int BTIC6A_DecodeMacroblockL0(BTIC6A_DecodeContext *ctx, byte **rcs)
 			return(ix2);
 		}else
 		{
-//			__debugbreak();
 			cs+=2;
 			ctx->mv_x=((tg>> 4)&63)-32;
 			ctx->mv_y=((tg>>10)&63)-32;
@@ -1863,15 +2172,17 @@ int BTIC6A_DecodeMacroblockL0(BTIC6A_DecodeContext *ctx, byte **rcs)
 			ctx->acc_dcmz_l0=1;
 		}else
 		{
-//			__debugbreak();
-			btic6a_dbgfault_0
+//			ctx->acc_dcom_l0=((tg>>6)&3)+1;
+//			ctx->acc_dcmz_l0=3;
+			ctx->acc_dcmg_l0=((tg>>6)&3);
+			if(ctx->msk_2x2&0x3000)
+				ctx->acc_dcmg_l0=0;
 		}
 		ix4=BTIC6A_DecodeMacroblockL0(ctx, &cs);
 		*rcs=cs;
 		return(ix4);
 	}
 	
-//	__debugbreak();
 	btic6a_dbgfault_0
 	return(0);
 }
@@ -1932,13 +2243,19 @@ int BTIC6A_DecodeMacroblock(BTIC6A_DecodeContext *ctx)
 	}
 	
 	cs=ctx->cs;
+	if(cs>=ctx->cse)
+	{
+		ctx->errorstatus=1;
+		return(-1);
+	}
+	
 	ix=BTIC6A_DecodeMacroblockL0(ctx, &cs);
 	BTIC6A_DecodeMacroblockPixelsIndex(ctx, ix);
 	ctx->cs=cs;
 	return(0);
 }
 
-int BTIC6A_DecodeFrameInner(BTIC6A_DecodeContext *ctx, byte *idat)
+int BTIC6A_DecodeFrameInner(BTIC6A_DecodeContext *ctx, byte *idat, int szidat)
 {
 	byte *cs, *cse;
 	int x, y, xs, ys, cxs, cys;
@@ -1956,30 +2273,17 @@ int BTIC6A_DecodeFrameInner(BTIC6A_DecodeContext *ctx, byte *idat)
 	ctx->acc_zero_l1=0;	ctx->acc_zero_l0=0;
 	ctx->acc_dcom_l3=0;	ctx->acc_dcom_l2=0;
 	ctx->acc_dcom_l1=0;	ctx->acc_dcom_l0=0;
+
 	ctx->acc_skip_l0=0;	ctx->acc_skip_l1=0;
 	ctx->acc_skip_l2=0; ctx->acc_dcmz_l0=0;
 	ctx->acc_dcmz_l1=0; ctx->acc_dcmz_l2=0;
+	ctx->acc_dcmg_l0=0; ctx->acc_dcmg_l1=0;
+	ctx->acc_dcmt_l3=0;
 	
 	ctx->clr_y=0x80;	ctx->clr_u=0x80;	ctx->clr_v=0x80;
 	ctx->mv_x=0;		ctx->mv_y=0;
 
 	ctx->errorstatus=0;
-
-#if 0
-	ctx->cb_2x2_y[ctx->msk_2x2*4+0]=0;
-	ctx->cb_2x2_y[ctx->msk_2x2*4+1]=0;
-	ctx->cb_2x2_y[ctx->msk_2x2*4+2]=0;
-	ctx->cb_2x2_y[ctx->msk_2x2*4+3]=0;
-	ctx->cb_2x2_c[ctx->msk_2x2*2+0]=0;
-	ctx->cb_2x2_c[ctx->msk_2x2*2+1]=0;
-#endif
-
-#if 0
-	ctx->cb_4x4[ctx->msk_4x4*4+0]=0;
-	ctx->cb_4x4[ctx->msk_4x4*4+1]=0;
-	ctx->cb_4x4[ctx->msk_4x4*4+2]=0;
-	ctx->cb_4x4[ctx->msk_4x4*4+3]=0;
-#endif
 
 	if(ctx->ppbuf && (ctx->ppsz>0))
 	{
@@ -1989,11 +2293,14 @@ int BTIC6A_DecodeFrameInner(BTIC6A_DecodeContext *ctx, byte *idat)
 			{ BTIC6A_DecodeMacroblockL0(ctx, &cs); }
 		if(cs>cse)
 		{
-			__debugbreak();
+//			__debugbreak();
+			btic6a_dbgfault_0
+			return(-1);
 		}
 	}
 
 	ctx->cs=idat;
+	ctx->cse=idat+szidat;
 	for(y=0; y<cys; y++)
 	{
 		ctx->cixt[y*2+0]=0xFFFF;
@@ -2203,12 +2510,9 @@ int BTIC6A_DecodeFrame(BTIC6A_DecodeContext *ctx,
 				ctx->cb_ram_sz=j;
 				memset(ctx->cb_ram, 0x00, j);
 				
-//				ctx->cb_2x2_y=malloc(ix3*6);
 				ctx->cb_2x2_y=ctx->cb_ram+(4*6);
 				ctx->cb_2x2_c=ctx->cb_2x2_y+(ix3*4);
 
-//				j=ix2+ix1+ix0;
-//				ctx->cb_4x4=malloc(j*4*2);
 				ctx->cb_4x4=(u16 *)(ctx->cb_ram+((ix3+4)*6));
 				ctx->cb_8x8=ctx->cb_4x4+(ix2*4);
 				ctx->cb_16x16=ctx->cb_8x8+(ix1*4);
@@ -2217,13 +2521,11 @@ int BTIC6A_DecodeFrame(BTIC6A_DecodeContext *ctx,
 				ctx->msk_4x4=(u16)(ix2-1);
 				ctx->msk_8x8=(u16)(ix1-1);
 				ctx->msk_16x16=(u16)(ix0-1);
-
 			
 				/* current and backbuffer images, padded out */
 				if(!ctx->cimg2x)
 				{
 					ctx->cimg2x=malloc(ctx->xs*((ctx->ys+48)*2)*4);
-	//				memset(ctx->cimg2x, 0x80, ctx->xs*((ctx->ys+24)*2)*4);
 					memset(ctx->cimg2x, 0x00, ctx->xs*((ctx->ys+48)*2)*4);
 
 					ctx->cimg=ctx->cimg2x+(ctx->xs*24)*4;
@@ -2337,7 +2639,8 @@ int BTIC6A_DecodeFrame(BTIC6A_DecodeContext *ctx,
 		if(!ctx->cimg2x)
 			return(-1);
 		ctx->cimg_e=ctx->cimg+(ctx->xs*ctx->ys*4);
-		BTIC6A_DecodeFrameInner(ctx, idat);
+		ctx->is_pframe=0;
+		BTIC6A_DecodeFrameInner(ctx, idat, ipsz);
 		BTIC6A_DecodeCopyFrameClrs(ctx, cimg, cystr, clrs);
 	}
 
@@ -2355,8 +2658,10 @@ int BTIC6A_DecodeFrame(BTIC6A_DecodeContext *ctx,
 
 		pixm0=ctx->ciskm;	pixm1=ctx->piskm;
 		ctx->ciskm=pixm1;	ctx->piskm=pixm0;
+		
+		ctx->is_pframe=1;
 
-		BTIC6A_DecodeFrameInner(ctx, pdat);
+		BTIC6A_DecodeFrameInner(ctx, pdat, ipsz);
 		BTIC6A_DecodeCopyFrameClrs(ctx, cimg, cystr, clrs);
 	}
 	return(0);

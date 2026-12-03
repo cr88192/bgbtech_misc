@@ -388,7 +388,8 @@ int main(int argc, char *argv[])
 		{
 			cnt++;
 			BTIC6A_DecodeFrame(dctx, obuf+offs, osz, i2buf, xs*4, 
-				BTIC4B_CLRS_RGB555);
+//				BTIC4B_CLRS_RGB555);
+				BTIC4B_CLRS_BGRA);
 			t1=FRGL_TimeMS();
 		}
 		
