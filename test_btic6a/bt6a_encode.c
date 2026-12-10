@@ -28,12 +28,13 @@
 #define BTIC6A_ERRSC_8X		(1.0/1.250)
 #define BTIC6A_ERRSC_16X	(1.0/1.500)
 
+#if 0
 #define BTIC6A_SCBSZ_2X		16384
 #define BTIC6A_SCBSZ_4X		16384
 
 #define BTIC6A_SCBMSK_2X	(BTIC6A_SCBSZ_2X-1)
 #define BTIC6A_SCBMSK_4X	(BTIC6A_SCBSZ_4X-1)
-
+#endif
 
 typedef struct BTIC6A_EncodeContext_s BTIC6A_EncodeContext;
 
@@ -87,6 +88,7 @@ struct BTIC6A_EncodeContext_s {
 	u32 stf_8x8  [128];
 	u32 stf_16x16[128];
 
+#ifdef BTIC6A_SCBSZ_2X
 	byte scb_2x2_y[BTIC6A_SCBSZ_2X*4];
 	byte scb_2x2_c[BTIC6A_SCBSZ_2X*2];
 	u16 scb_4x4   [BTIC6A_SCBSZ_4X*4];
@@ -94,6 +96,7 @@ struct BTIC6A_EncodeContext_s {
 	u16 scnt_4x4  [BTIC6A_SCBSZ_4X];
 //	u16 scnt_8x8  [BTIC6A_SCBSZ_8X];
 //	u16 scnt_16x16[BTIC6A_SCBSZ_16X];
+#endif
 
 	byte strov_2x2;
 	byte strov_4x4;
@@ -155,6 +158,7 @@ struct BTIC6A_EncodeContext_s {
 	int bytes_cb_16x16_idx2z;
 
 	int stat_idx1[16];
+	int stat_idx2[16];
 
 	byte *cimg2x;
 	byte *cimg;
@@ -1428,7 +1432,7 @@ int BTIC6A_EncodeGetVqBlock16(BTIC6A_EncodeContext *ctx,
 	return(0);
 }
 
-
+#ifdef BTIC6A_SCBSZ_2X
 int BTIC6A_EncStaticRefreshBlock2Key(BTIC6A_EncodeContext *ctx, int key)
 {
 	int ix;
@@ -1449,7 +1453,14 @@ int BTIC6A_EncStaticRefreshBlock2Key(BTIC6A_EncodeContext *ctx, int key)
 	}
 	return(0);
 }
+#else
+int BTIC6A_EncStaticRefreshBlock2Key(BTIC6A_EncodeContext *ctx, int key)
+{
+	return(0);
+}
+#endif
 
+#ifdef BTIC6A_SCBSZ_2X
 int BTIC6A_EncStaticAddBlock2Key(BTIC6A_EncodeContext *ctx,
 	byte *blk_y, byte *blk_c)
 {
@@ -1458,6 +1469,8 @@ int BTIC6A_EncStaticAddBlock2Key(BTIC6A_EncodeContext *ctx,
 	int ix2, ixk, h;
 	int bd, bi, d;
 	int i;
+
+//	return(-1);
 
 	icy=ctx->clr_y;
 	icu=ctx->clr_u;
@@ -1469,16 +1482,12 @@ int BTIC6A_EncStaticAddBlock2Key(BTIC6A_EncodeContext *ctx,
 		ici_y=ctx->scb_2x2_y+(i*4);
 		ici_c=ctx->scb_2x2_c+(i*2);
 
-//		k=BTIC6A_EncodeGetVqBlock2(ctx,
-//			ix2, blk1_y, blk1_c);
 		d=BTIC6A_EncodeCompareBlock2ErrorYUV(
 			blk_y, blk_c, ici_y, ici_c, icy, icu, icv);
 		if(d<0)		break;
 		if(d<bd)
 		{
 			bi=i; bd=d;
-//			if((bd/2)<=ctx->ld_skip_sql3)
-//				break;
 		}
 	}
 
@@ -1493,9 +1502,13 @@ int BTIC6A_EncStaticAddBlock2Key(BTIC6A_EncodeContext *ctx,
 	{
 		d=ctx->scnt_2x2[i];
 		if(d<bd)
-			{ bi=i; bd=d; }
+		{
+			bi=i; bd=d;
+			if(d<=0)
+				break;
+		}
 	}
-	
+
 	if(bd>0)
 	{
 		for(i=0; i<BTIC6A_SCBSZ_2X; i++)
@@ -1509,7 +1522,9 @@ int BTIC6A_EncStaticAddBlock2Key(BTIC6A_EncodeContext *ctx,
 	memcpy(ici_c, blk_c, 2);
 	return(bi);
 }
+#endif
 
+#ifdef BTIC6A_SCBSZ_2X
 int BTIC6A_EncStaticGetTopBlock2Keys(BTIC6A_EncodeContext *ctx,
 	u16 *keys, int max)
 {
@@ -1553,6 +1568,7 @@ int BTIC6A_EncStaticGetTopBlock2Keys(BTIC6A_EncodeContext *ctx,
 	}
 	return(nkey);
 }
+#endif
 
 int BTIC6A_EncAddBlock2Index(BTIC6A_EncodeContext *ctx,
 	byte *blk_y, byte *blk_c)
@@ -1570,9 +1586,11 @@ int BTIC6A_EncAddBlock2Index(BTIC6A_EncodeContext *ctx,
 	ctx->rfr_2x2[ix2&BTIC6A_CBMSK_2X]=0xBFFF;
 	ctx->flg_2x2[ix2&BTIC6A_CBMSK_2X]=0;
 
+#ifdef BTIC6A_SCBSZ_2X
 	ixk=BTIC6A_EncStaticAddBlock2Key(ctx, blk_y, blk_c);
 	ctx->key_2x2[ix2&BTIC6A_CBMSK_2X]=ixk;
-	
+#endif
+
 	h=BTIC6A_EncodeCalcBlockNHashYUV(ctx, blk_y, blk_c, 0);
 	ctx->hcn_2x2[ix2&BTIC6A_CBMSK_2X]=ctx->hash_2x2[h];
 	ctx->hash_2x2[h]=ix2;
@@ -1855,6 +1873,7 @@ int BTIC6A_EncodeBlock2_CbIndex(BTIC6A_EncodeContext *ctx, int bi)
 		ix2, blk1_y, blk1_c);
 
 	ctx->bytes_cb_2x2_idx2+=2;
+	ctx->stat_idx2[bi/256]++;
 
 	ctx->lct=ctx->ct;
 	ctx->lct2=ctx->ct;
@@ -1927,6 +1946,8 @@ int BTIC6A_EncodeBlock2_TryEmitBlock6(BTIC6A_EncodeContext *ctx,
 	int d;
 	int i, j, k;
 
+//	return(-1);
+
 	icy=ctx->clr_y;		icu=ctx->clr_u;		icv=ctx->clr_v;
 
 	ix0=blk0_y[0];	ix1=blk0_y[1];
@@ -1997,6 +2018,8 @@ int BTIC6A_EncodeBlock2_TryEmitBlock5(BTIC6A_EncodeContext *ctx,
 	ix2=blk0_y[2];	ix3=blk0_y[3];
 	ix6=blk0_c[0];	ix7=blk0_c[1];
 
+//	return(-1);
+
 #if 1
 	for(k=0; k<3; k++)
 		for(j=0; j<3; j+=2)
@@ -2006,13 +2029,13 @@ int BTIC6A_EncodeBlock2_TryEmitBlock5(BTIC6A_EncodeContext *ctx,
 //		iy4/=2;
 		iy4/=k+1;
 
-#if 0
+#if 1
 		iy0=((((sbyte)iy4)>>j)+16)&255;
 		iy6=((((sbyte)ix6)>>j)+16)&255;
 		iy7=((((sbyte)ix7)>>j)+16)&255;
 #endif
 
-#if 1
+#if 0
 		iy0=btic6a_clamp31((((sbyte)iy4)>>j)+16);
 		iy6=btic6a_clamp31((((sbyte)ix6)>>j)+16);
 		iy7=btic6a_clamp31((((sbyte)ix7)>>j)+16);
@@ -2091,7 +2114,7 @@ int BTIC6A_EncodeBlock2_TryEmitBlock4AB(BTIC6A_EncodeContext *ctx,
 #if 1
 	j=i_j;
 	
-#if 0
+#if 1
 	iy0=((((sbyte)ix0)>>j)+8)&255;
 	iy1=((((sbyte)ix1)>>j)+8)&255;
 	iy2=((((sbyte)ix2)>>j)+8)&255;
@@ -2100,7 +2123,7 @@ int BTIC6A_EncodeBlock2_TryEmitBlock4AB(BTIC6A_EncodeContext *ctx,
 	iy7=((((sbyte)ix7)>>j)+8)&255;
 #endif
 
-#if 1
+#if 0
 	iy0=btic6a_clamp15((((sbyte)ix0)>>j)+8);
 	iy1=btic6a_clamp15((((sbyte)ix1)>>j)+8);
 	iy2=btic6a_clamp15((((sbyte)ix2)>>j)+8);
@@ -2194,7 +2217,7 @@ int BTIC6A_EncodeBlock2_TryEmitBlock3(BTIC6A_EncodeContext *ctx,
 #if 1
 	for(j=0; j<4; j++)
 	{
-#if 0
+#if 1
 		iy0=((((sbyte)ix0)>>j)+16)&255;
 		iy1=((((sbyte)ix1)>>j)+16)&255;
 		iy2=((((sbyte)ix2)>>j)+16)&255;
@@ -2203,7 +2226,7 @@ int BTIC6A_EncodeBlock2_TryEmitBlock3(BTIC6A_EncodeContext *ctx,
 		iy7=((((sbyte)ix7)>>j)+16)&255;
 #endif
 
-#if 1
+#if 0
 		iy0=btic6a_clamp31((((sbyte)ix0)>>j)+16);
 		iy1=btic6a_clamp31((((sbyte)ix1)>>j)+16);
 		iy2=btic6a_clamp31((((sbyte)ix2)>>j)+16);
@@ -2290,7 +2313,7 @@ int BTIC6A_EncodeBlock2_TryEmitBlock7(BTIC6A_EncodeContext *ctx,
 #if 1
 	for(j=0; j<3; j++)
 	{
-#if 0
+#if 1
 		iy0=((((sbyte)ix0)>>j)+32)&255;
 		iy1=((((sbyte)ix1)>>j)+32)&255;
 		iy2=((((sbyte)ix2)>>j)+32)&255;
@@ -2299,7 +2322,7 @@ int BTIC6A_EncodeBlock2_TryEmitBlock7(BTIC6A_EncodeContext *ctx,
 		iy7=((((sbyte)ix7)>>j)+32)&255;
 #endif
 
-#if 1
+#if 0
 		iy0=btic6a_clamp63((((sbyte)ix0)>>j)+32);
 		iy1=btic6a_clamp63((((sbyte)ix1)>>j)+32);
 		iy2=btic6a_clamp63((((sbyte)ix2)>>j)+32);
@@ -2728,6 +2751,7 @@ int BTIC6A_EncodeBlock4(BTIC6A_EncodeContext *ctx,
 	byte blk1_c[ 8];
 	byte blk0a_y[4], blk0a_c[2];
 	byte blk0b_y[4], blk0b_c[2];
+	byte blk1b_y[4], blk1b_c[2];
 	u16 ictab[4];
 	u16 *ici, *icj;
 	int bi, bd, d, hash2, hash4, ena_2x2, ena_4x4, ena_2x2b;
@@ -2857,60 +2881,6 @@ int BTIC6A_EncodeBlock4(BTIC6A_EncodeContext *ctx,
 #if 1
 	if(ena_2x2)
 	{
-#if 0
-		bi=-1; bd=3*256*256*256;
-
-		ix2=ctx->hash_2x2[hash2];
-		ix2|=0x4000;
-		for(i=0; i<BTIC6A_CBSZ_2X_H4; i++)
-		{
-			if(ix2&0x8000)
-				break;
-			k=BTIC6A_EncodeGetVqBlock2(ctx,
-				ix2, blk1_y, blk1_c);
-			if(k<0)		break;
-
-			d=BTIC6A_EncodeCompareBlock2ErrorYUV(
-				blk0b_y, blk0b_c, blk1_y, blk1_c, icy, icu, icv);
-			if(d<0)		break;
-			j=(ctx->rov_2x2-ix2-1)&0x3FFF;
-			if(d<bd && (j<4096))
-			{
-				bi=j; bd=d;
-				if(((bd/2)<=ctx->ld_skip_sql2))
-					break;
-			}
-			ix2=ctx->hcn_2x2[ix2&BTIC6A_CBMSK_2X];
-			ix2|=0x4000;
-			k=(ctx->rov_2x2-ix2-1)&0x3FFF;
-			if(k<=j)
-				break;
-		}
-
-//		if((bd/16)>ctx->ld_skip_sql2)
-		if((bd/2)>ctx->ld_skip_sql2)
-		{
-			for(i=0; i<BTIC6A_CBSZ_2X_L4; i++)
-			{
-				ix2=(ctx->rov_2x2-(i+1))&0x3FFF;
-				ix2|=0x4000;
-				if(ctx->flg_2x2[ix2&BTIC6A_CBMSK_2X]&1)
-					continue;
-				k=BTIC6A_EncodeGetVqBlock2(ctx, ix2, blk1_y, blk1_c);
-				if(k<0)
-					{ ctx->flg_2x2[ix2&BTIC6A_CBMSK_2X]|=1; continue; }
-				d=BTIC6A_EncodeCompareBlock2ErrorYUV(
-					blk0b_y, blk0b_c, blk1_y, blk1_c, icy, icu, icv);
-				if(d<bd)
-				{
-					bi=i; bd=d;
-					if(((bd/2)<=ctx->ld_skip_sql2))
-						break;
-				}
-			}
-		}
-#endif
-
 		BTIC6A_EncodeBlock2_TryLookupCodebook2(ctx, blk0b_y, blk0b_c, &bi, &bd);
 
 		if((bi>=0) && ((bd/4)<=(ctx->ld_skip_sql2)))
@@ -2934,9 +2904,11 @@ int BTIC6A_EncodeBlock4(BTIC6A_EncodeContext *ctx,
 			ix2=(ctx->rov_2x2-(bi+1))&0x3FFF;
 			ix2|=0x4000;
 		
-			BTIC6A_EncodeGetVqBlock4(ctx, ix2, blk1_y, blk1_c);
+//			BTIC6A_EncodeGetVqBlock4(ctx, ix2, blk1_y, blk1_c);
+			BTIC6A_EncodeGetVqBlock2(ctx, ix2, blk1b_y, blk1b_c);
 
 			ctx->bytes_cb_4x4_idx2z+=2;
+			ctx->stat_idx2[bi/256]++;
 
 			ctx->lct=ctx->ct;
 			ctx->lct4=ctx->ct;
@@ -2949,8 +2921,10 @@ int BTIC6A_EncodeBlock4(BTIC6A_EncodeContext *ctx,
 
 			BTIC6A_EncBoostBlock2Index(ctx, ix2);
 
+//			BTIC6A_EncodeCalcBlockNStepYUV(
+//				blk1_y, blk1_c, icy, icu, icv, &cy, &cu, &cv, 2);
 			BTIC6A_EncodeCalcBlockNStepYUV(
-				blk1_y, blk1_c, icy, icu, icv, &cy, &cu, &cv, 2);
+				blk1b_y, blk1b_c, icy, icu, icv, &cy, &cu, &cv, 0);
 			ctx->clr_y=cy;		ctx->clr_u=cu;		ctx->clr_v=cv;
 			return(ix2);
 		}
@@ -3033,6 +3007,7 @@ int BTIC6A_EncodeBlock4(BTIC6A_EncodeContext *ctx,
 			BTIC6A_EncodeGetVqBlock4(ctx, ix2, blk1_y, blk1_c);
 
 			ctx->bytes_cb_4x4_idx2+=2;
+			ctx->stat_idx2[bi/256]++;
 
 			ctx->lct=ctx->ct;
 			ctx->lct4=ctx->ct;
@@ -3251,74 +3226,10 @@ int BTIC6A_EncodeBlock8(BTIC6A_EncodeContext *ctx,
 #if 1
 	if(ena_2x2)
 	{
-#if 0
-		bi=-1; bd=3*256*256*256;
-
-		ix2=ctx->hash_2x2[hash2];
-		ix2|=0x4000;
-		for(i=0; i<BTIC6A_CBSZ_2X_H8; i++)
-		{
-			if(ix2&0x8000)
-				break;
-//			k=BTIC6A_EncodeGetVqBlock8(ctx,
-//				ix2, blk1_y, blk1_c);
-			k=BTIC6A_EncodeGetVqBlock2(ctx,
-				ix2, blk1_y, blk1_c);
-			if(k<0)		break;
-
-//			d=BTIC6A_EncodeCompareBlockNErrorYUV(
-//				blk0_y, blk0_c, blk1_y, blk1_c, icy, icu, icv, 4);
-			d=BTIC6A_EncodeCompareBlock2ErrorYUV(
-				blk0b_y, blk0b_c, blk1_y, blk1_c, icy, icu, icv);
-			if(d<0)		break;
-			j=(ctx->rov_2x2-ix2-1)&0x3FFF;
-			if(d<bd && (j<4096))
-			{
-				bi=j; bd=d;
-//				if(((bd/32)<=ctx->ld_skip_sql1))
-				if(((bd/2)<=ctx->ld_skip_sql1))
-					break;
-			}
-			ix2=ctx->hcn_2x2[ix2&BTIC6A_CBMSK_2X];
-			ix2|=0x4000;
-			k=(ctx->rov_2x2-ix2-1)&0x3FFF;
-			if(k<=j)
-				break;
-		}
-
-//		if((bd/32)>ctx->ld_skip_sql1)
-		if((bd/2)>ctx->ld_skip_sql1)
-		{
-			for(i=0; i<BTIC6A_CBSZ_2X_L8; i++)
-			{
-				ix2=(ctx->rov_2x2-(i+1))&0x3FFF;
-				ix2|=0x4000;
-				if(ctx->flg_2x2[ix2&BTIC6A_CBMSK_2X]&1)
-					continue;
-//				k=BTIC6A_EncodeGetVqBlock8(ctx, ix2, blk1_y, blk1_c);
-				k=BTIC6A_EncodeGetVqBlock2(ctx, ix2, blk1_y, blk1_c);
-				if(k<0)
-					{ ctx->flg_2x2[ix2&BTIC6A_CBMSK_2X]|=1; continue; }
-//				d=BTIC6A_EncodeCompareBlockNErrorYUV(
-//					blk0_y, blk0_c, blk1_y, blk1_c, icy, icu, icv, 4);
-				d=BTIC6A_EncodeCompareBlock2ErrorYUV(
-					blk0b_y, blk0b_c, blk1_y, blk1_c, icy, icu, icv);
-				if(d<bd)
-				{
-					bi=i; bd=d;
-//					if(((bd/32)<=ctx->ld_skip_sql1))
-					if(((bd/2)<=ctx->ld_skip_sql1))
-						break;
-				}
-			}
-		}
-#endif
-
 		BTIC6A_EncodeBlock2_TryLookupCodebook2(ctx, blk0b_y, blk0b_c, &bi, &bd);
 
 		if((bi>=0) && ((bd/4)<=(ctx->ld_skip_sql1)))
 		{
-		
 			bd=3*256*256*256;
 			for(i=0; i<3; i++)
 			{
@@ -3341,10 +3252,10 @@ int BTIC6A_EncodeBlock8(BTIC6A_EncodeContext *ctx,
 			ctx->dcmg_scnt[2+gra]++;
 			
 			gra=ctx->dcmg_l1;
-//			if((ctx->dcmg_scnt[2]>>1)>=ctx->dcmg_scnt[3])	gra=0;
-//			if((ctx->dcmg_scnt[3]>>1)>=ctx->dcmg_scnt[2])	gra=1;
 			if((ctx->dcmg_scnt[2]*7>>3)>=ctx->dcmg_scnt[3])	gra=0;
 			if((ctx->dcmg_scnt[3]*7>>3)>=ctx->dcmg_scnt[2])	gra=1;
+			
+//			gra=0;
 		}else
 		{
 			bi=-1;
@@ -3362,6 +3273,7 @@ int BTIC6A_EncodeBlock8(BTIC6A_EncodeContext *ctx,
 			BTIC6A_EncodeGetVqBlock2(ctx, ix2, blk1b_y, blk1b_c);
 
 			ctx->bytes_cb_8x8_idx2z+=2;
+			ctx->stat_idx2[bi/256]++;
 
 			if(ctx->dcmg_l1!=gra)
 			{
@@ -3377,12 +3289,10 @@ int BTIC6A_EncodeBlock8(BTIC6A_EncodeContext *ctx,
 			*ctx->ct++=(bi>>4)&255;
 
 			ctx->strov_8x8--;
-			ctx->stf_8x8[ctx->strov_8x8&127]=(u16)ix2;
+			ctx->stf_8x8[ctx->strov_8x8&127]=ix2;
 
 			BTIC6A_EncBoostBlock2Index(ctx, ix2);
 
-//			BTIC6A_EncodeCalcBlockNStepYUV(
-//				blk1_y, blk1_c, icy, icu, icv, &cy, &cu, &cv, 4);
 			BTIC6A_EncodeCalcBlockNStepYUV(
 				blk1b_y, blk1b_c, icy, icu, icv, &cy, &cu, &cv, 0);
 			ctx->clr_y=cy;		ctx->clr_u=cu;		ctx->clr_v=cv;
@@ -3479,6 +3389,7 @@ int BTIC6A_EncodeBlock8(BTIC6A_EncodeContext *ctx,
 		BTIC6A_EncodeGetVqBlock8(ctx, ix2, blk1_y, blk1_c);
 
 		ctx->bytes_cb_8x8_idx2+=2;
+		ctx->stat_idx2[bi/256]++;
 
 		ctx->lct=ctx->ct;
 		ctx->lct8=ctx->ct;
@@ -3572,7 +3483,8 @@ int BTIC6A_EncodeBlock16(BTIC6A_EncodeContext *ctx,
 	d=BTIC6A_EncodeCompareBlockNErrorYUV(
 		blk0_y, blk0_c, blk1_y, blk1_c, icy, icu, icv, 6);
 //	if((d/256)<ctx->ld_flat_sq)
-	if((d/256)<(ctx->ld_flat_sq*BTIC6A_ERRSC_16X))
+//	if((d/256)<(ctx->ld_flat_sq*BTIC6A_ERRSC_16X))
+	if((d/256)<ctx->ld_flat_sql0)
 	{
 		if(	ctx->lct16 &&
 //			0 &&
@@ -3626,8 +3538,6 @@ int BTIC6A_EncodeBlock16(BTIC6A_EncodeContext *ctx,
 	{
 		ix2=ctx->stf_16x16[(ctx->strov_16x16+i)&127];
 		if(ix2&0x8000)		continue;
-//		if(BTIC6A_CheckStaleBlock16Index(ctx, ix2))
-//			continue;
 		k=BTIC6A_EncodeGetVqBlock16(ctx, ix2, blk1_y, blk1_c);
 		if(k<0)
 		{	ctx->stf_16x16[(ctx->strov_16x16+i)&127]=0xBFFC;
@@ -3643,17 +3553,6 @@ int BTIC6A_EncodeBlock16(BTIC6A_EncodeContext *ctx,
 				break;
 		}
 	}
-
-#if 0
-	if(bi>=0)
-	{
-		ix2=ctx->stf_16x16[(ctx->strov_16x16+i)&127];
-		if(BTIC6A_CheckStaleBlock16Index(ctx, ix2))
-		{
-			bi=-1;
-		}
-	}
-#endif
 
 	if((bi>=0) && ((bd/256)<=(ctx->ld_skip_sql0)))
 	{
@@ -3690,69 +3589,6 @@ int BTIC6A_EncodeBlock16(BTIC6A_EncodeContext *ctx,
 
 	if(ena_2x2)
 	{
-#if 0
-		ix2=ctx->hash_2x2[hash2];
-		ix2|=0x4000;
-		for(i=0; i<BTIC6A_CBSZ_2X_H16; i++)
-		{
-			if(k&0x8000)
-				break;
-			if(ctx->flg_2x2[ix2&BTIC6A_CBMSK_2X]&1)
-				break;
-//			k=BTIC6A_EncodeGetVqBlock16(ctx,
-//				ix2, blk1_y, blk1_c);
-			k=BTIC6A_EncodeGetVqBlock2(ctx,
-				ix2, blk1_y, blk1_c);
-			if(k<0)		break;
-
-//			d=BTIC6A_EncodeCompareBlockNErrorYUV(
-//				blk0_y, blk0_c, blk1_y, blk1_c, icy, icu, icv, 6);
-			d=BTIC6A_EncodeCompareBlock2ErrorYUV(
-				blk0b_y, blk0b_c, blk1_y, blk1_c, icy, icu, icv);
-			if(d<0)		break;
-			j=(ctx->rov_2x2-ix2-1)&0x3FFF;
-			if(d<bd && (j<4096))
-			{
-				bi=j; bd=d;
-//				if(((bd/128)<=ctx->ld_skip_sql0))
-				if(((bd/2)<=ctx->ld_skip_sql0))
-					break;
-			}
-			ix2=ctx->hcn_2x2[ix2&BTIC6A_CBMSK_2X];
-			ix2|=0x4000;
-			k=(ctx->rov_2x2-ix2-1)&0x3FFF;
-			if(k<=j)
-				break;
-		}
-
-//		if((bd/128)>ctx->ld_skip_sql0)
-		if((bd/2)>ctx->ld_skip_sql0)
-		{
-			for(i=0; i<BTIC6A_CBSZ_2X_L16; i++)
-			{
-				ix2=(ctx->rov_2x2-(i+1))&0x3FFF;
-				ix2|=0x4000;
-				if(ctx->flg_2x2[ix2&BTIC6A_CBMSK_2X]&1)
-					continue;
-//				k=BTIC6A_EncodeGetVqBlock16(ctx, ix2, blk1_y, blk1_c);
-				k=BTIC6A_EncodeGetVqBlock2(ctx, ix2, blk1_y, blk1_c);
-				if(k<0)
-					{ ctx->flg_2x2[ix2&BTIC6A_CBMSK_2X]|=1; continue; }
-//				d=BTIC6A_EncodeCompareBlockNErrorYUV(
-//					blk0_y, blk0_c, blk1_y, blk1_c, icy, icu, icv, 6);
-				d=BTIC6A_EncodeCompareBlock2ErrorYUV(
-					blk0b_y, blk0b_c, blk1_y, blk1_c, icy, icu, icv);
-				if(d<bd)
-				{
-					bi=i; bd=d;
-//					if(((bd/128)<=ctx->ld_skip_sql0))
-					if(((bd/2)<=ctx->ld_skip_sql0))
-						break;
-				}
-			}
-		}
-#endif
-
 		BTIC6A_EncodeBlock2_TryLookupCodebook2(ctx, blk0b_y, blk0b_c, &bi, &bd);
 
 		if((bi>=0) && ((bd/4)<=(ctx->ld_skip_sql0)))
@@ -3781,10 +3617,10 @@ int BTIC6A_EncodeBlock16(BTIC6A_EncodeContext *ctx,
 			ctx->dcmg_scnt[gra]++;
 			
 			gra=ctx->dcmg_l0;
-//			if((ctx->dcmg_scnt[0]>>1)>=ctx->dcmg_scnt[1])	gra=0;
-//			if((ctx->dcmg_scnt[1]>>1)>=ctx->dcmg_scnt[0])	gra=1;
 			if((ctx->dcmg_scnt[0]*7>>3)>=ctx->dcmg_scnt[1])	gra=0;
 			if((ctx->dcmg_scnt[1]*7>>3)>=ctx->dcmg_scnt[0])	gra=1;
+
+//			gra=0;
 		}else
 		{
 			bi=-1;
@@ -3801,6 +3637,7 @@ int BTIC6A_EncodeBlock16(BTIC6A_EncodeContext *ctx,
 			BTIC6A_EncodeGetVqBlock2(ctx, ix2, blk1b_y, blk1b_c);
 
 			ctx->bytes_cb_16x16_idx2z+=2;
+			ctx->stat_idx2[bi/256]++;
 
 			if(ctx->dcmg_l0!=gra)
 			{
@@ -3820,8 +3657,6 @@ int BTIC6A_EncodeBlock16(BTIC6A_EncodeContext *ctx,
 
 			BTIC6A_EncBoostBlock2Index(ctx, ix2);
 
-//			BTIC6A_EncodeCalcBlockNStepYUV(
-//				blk1_y, blk1_c, icy, icu, icv, &cy, &cu, &cv, 6);
 			BTIC6A_EncodeCalcBlockNStepYUV(
 				blk1b_y, blk1b_c, icy, icu, icv, &cy, &cu, &cv, 0);
 			ctx->clr_y=cy;		ctx->clr_u=cu;		ctx->clr_v=cv;
@@ -3910,6 +3745,7 @@ int BTIC6A_EncodeBlock16(BTIC6A_EncodeContext *ctx,
 		BTIC6A_EncodeGetVqBlock16(ctx, ix2, blk1_y, blk1_c);
 
 		ctx->bytes_cb_16x16_idx2+=2;
+		ctx->stat_idx2[bi/256]++;
 
 		ctx->lct=ctx->ct;
 		ctx->lct16=ctx->ct;
@@ -4257,6 +4093,7 @@ void BTIC6A_EncodeCopyFrameClrs(BTIC6A_EncodeContext *ctx,
 		{ memcpy(cimg+y*iystr, cimg+(ysr-1)*iystr, iystr); }
 }
 
+#ifdef BTIC6A_SCBSZ_2X
 int BTIC6A_EncodeFrameProlog(BTIC6A_EncodeContext *ctx)
 {
 	u16 keybuf[1536];
@@ -4304,6 +4141,12 @@ int BTIC6A_EncodeFrameProlog(BTIC6A_EncodeContext *ctx)
 	}
 	return(0);
 }
+#else
+int BTIC6A_EncodeFrameProlog(BTIC6A_EncodeContext *ctx)
+{
+	return(0);
+}
+#endif
 
 int BTIC6A_EncodeApplyFrameProlog_L3(BTIC6A_EncodeContext *ctx, byte **rcs)
 {
@@ -4478,6 +4321,26 @@ int BTIC6A_EncodeFrameImage(BTIC6A_EncodeContext *ctx,
 	ctx->rov_8x8=0;
 	ctx->rov_16x16=0;
 
+	ctx->bytes_cb_2x2_d1b=0;		ctx->bytes_cb_2x2_d2b=0;
+	ctx->bytes_cb_2x2_d3b=0;		ctx->bytes_cb_2x2_d4b=0;
+	ctx->bytes_cb_2x2_d5b=0;		ctx->bytes_cb_2x2_d6b=0;
+	ctx->bytes_cb_2x2_t1b=0;		ctx->bytes_cb_2x2_t2b=0;
+	ctx->bytes_cb_2x2_t3b=0;		ctx->bytes_cb_2x2_t4b=0;
+	ctx->bytes_cb_2x2_t5b=0;		ctx->bytes_cb_2x2_t6b=0;
+	ctx->bytes_cb_2x2_zero=0;		ctx->bytes_cb_2x2_idx=0;
+	ctx->bytes_cb_2x2_idx2=0;		ctx->bytes_cb_2x2_tag=0;
+	ctx->bytes_cb_4x4_zero=0;		ctx->bytes_cb_4x4_idx=0;
+	ctx->bytes_cb_4x4_idx2=0;		ctx->bytes_cb_4x4_tag=0;
+	ctx->bytes_cb_4x4_idx2z=0;
+	ctx->bytes_cb_8x8_zero=0;		ctx->bytes_cb_8x8_idx=0;
+	ctx->bytes_cb_8x8_idx2=0;		ctx->bytes_cb_8x8_tag=0;
+	ctx->bytes_cb_8x8_idx2z=0;
+	ctx->bytes_cb_16x16_zero=0;		ctx->bytes_cb_16x16_idx=0;
+	ctx->bytes_cb_16x16_idx2=0;		ctx->bytes_cb_16x16_tag=0;
+	ctx->bytes_cb_16x16_idx2z=0;
+	for(i=0; i<16; i++)
+		{	ctx->stat_idx1[i]=0;	ctx->stat_idx2[i]=0;	}
+
 	for(i=0; i<256; i++)
 	{
 		ctx->hash_2x2  [i]=0xBFFF;
@@ -4606,15 +4469,15 @@ int BTIC6A_EncodeFrameImage(BTIC6A_EncodeContext *ctx,
 		osz=ct-obuf;
 	}
 
-#ifdef RP2POST_RP2AUTO_C
-// #if 0
+// #ifdef RP2POST_RP2AUTO_C
+#if 0
 	sz=PostRp2_EncodeRP2TestAuto(
 		ctx->tfzbuf+12, obuf, ctx->tfbsz, osz, 
 		RP2POST_FLAGS_FAVOR_SPEED);
 	if(sz>0)
 	{
 		osz2=sz+12;
-		btpic_setu32(ctx->tfzbuf+0, BTPIC_TCC_HX);
+		btpic_setu32(ctx->tfzbuf+0, BTPIC_TCC_Z3);
 		btpic_setu32(ctx->tfzbuf+4, ~osz2);
 		btpic_setu32(ctx->tfzbuf+8, osz);
 		
@@ -4692,6 +4555,17 @@ int BTIC6A_EncodeFrameImage(BTIC6A_EncodeContext *ctx,
 		ctx->stat_idx1[10],	ctx->stat_idx1[11],
 		ctx->stat_idx1[12],	ctx->stat_idx1[13],
 		ctx->stat_idx1[14],	ctx->stat_idx1[15]
+	);
+
+	printf("Idx2: %d %d %d %d  %d %d %d %d  %d %d %d %d  %d %d %d %d\n",
+		ctx->stat_idx2[ 0],	ctx->stat_idx2[ 1],
+		ctx->stat_idx2[ 2],	ctx->stat_idx2[ 3],
+		ctx->stat_idx2[ 4],	ctx->stat_idx2[ 5],
+		ctx->stat_idx2[ 6],	ctx->stat_idx2[ 7],
+		ctx->stat_idx2[ 8],	ctx->stat_idx2[ 9],
+		ctx->stat_idx2[10],	ctx->stat_idx2[11],
+		ctx->stat_idx2[12],	ctx->stat_idx2[13],
+		ctx->stat_idx2[14],	ctx->stat_idx2[15]
 	);
 
 
