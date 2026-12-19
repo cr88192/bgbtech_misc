@@ -28,9 +28,9 @@
 #define BTIC6A_ERRSC_8X		(1.0/1.250)
 #define BTIC6A_ERRSC_16X	(1.0/1.500)
 
-#if 0
+#if 1
 #define BTIC6A_SCBSZ_2X		16384
-#define BTIC6A_SCBSZ_4X		16384
+// #define BTIC6A_SCBSZ_4X		16384
 
 #define BTIC6A_SCBMSK_2X	(BTIC6A_SCBSZ_2X-1)
 #define BTIC6A_SCBMSK_4X	(BTIC6A_SCBSZ_4X-1)
@@ -91,11 +91,16 @@ struct BTIC6A_EncodeContext_s {
 #ifdef BTIC6A_SCBSZ_2X
 	byte scb_2x2_y[BTIC6A_SCBSZ_2X*4];
 	byte scb_2x2_c[BTIC6A_SCBSZ_2X*2];
-	u16 scb_4x4   [BTIC6A_SCBSZ_4X*4];
 	u16 scnt_2x2  [BTIC6A_SCBSZ_2X];
-	u16 scnt_4x4  [BTIC6A_SCBSZ_4X];
+	byte sqhi_2x2 [BTIC6A_SCBSZ_2X];
+
 //	u16 scnt_8x8  [BTIC6A_SCBSZ_8X];
 //	u16 scnt_16x16[BTIC6A_SCBSZ_16X];
+#endif
+
+#ifdef BTIC6A_SCBSZ_4X
+	u16 scb_4x4   [BTIC6A_SCBSZ_4X*4];
+	u16 scnt_4x4  [BTIC6A_SCBSZ_4X];
 #endif
 
 	byte strov_2x2;
@@ -1436,7 +1441,7 @@ int BTIC6A_EncodeGetVqBlock16(BTIC6A_EncodeContext *ctx,
 int BTIC6A_EncStaticRefreshBlock2Key(BTIC6A_EncodeContext *ctx, int key)
 {
 	int ix;
-	int i;
+	int i, j;
 	
 	ix=key&BTIC6A_SCBMSK_2X;
 	if(ctx->scnt_2x2[ix]<0xFFF0)
@@ -1446,8 +1451,13 @@ int BTIC6A_EncStaticRefreshBlock2Key(BTIC6A_EncodeContext *ctx, int key)
 	{
 		for(i=0; i<BTIC6A_SCBSZ_2X; i++)
 		{
-			if(ctx->scnt_2x2[i]>0)
-				ctx->scnt_2x2[i]--;
+			j=ctx->scnt_2x2[i];
+			if(j>0)
+			{
+				ctx->scnt_2x2[i]=j-1;
+				if(j<2)
+					{ ctx->sqhi_2x2[i]=0; }
+			}
 		}
 		ctx->scnt_2x2[ix]++;
 	}
@@ -1467,10 +1477,24 @@ int BTIC6A_EncStaticAddBlock2Key(BTIC6A_EncodeContext *ctx,
 	byte *ici_y, *ici_c;
 	int icy, icu, icv;
 	int ix2, ixk, h;
-	int bd, bi, d;
-	int i;
+	int bd, bi, d, d1;
+	int qhi;
+	int i, h1;
 
 //	return(-1);
+
+	qhi=0;
+	qhi=(qhi*7)+((blk_y[0]>>4)&15);
+	qhi=(qhi*7)+((blk_y[1]>>4)&15);
+	qhi=(qhi*7)+((blk_y[2]>>4)&15);
+	qhi=(qhi*7)+((blk_y[3]>>4)&15);
+	qhi=(qhi*7)+((blk_c[0]>>4)&15);
+	qhi=(qhi*7)+((blk_c[1]>>4)&15);
+	qhi^=qhi>>11;
+	qhi=(qhi*251)+17;
+	qhi=(qhi*251)+17;
+	qhi=(qhi>>8)&255;
+	if(!qhi)	qhi=0xFF;
 
 	icy=ctx->clr_y;
 	icu=ctx->clr_u;
@@ -1479,9 +1503,14 @@ int BTIC6A_EncStaticAddBlock2Key(BTIC6A_EncodeContext *ctx,
 	bi=-1; bd=3*256*256*256;
 	for(i=0; i<BTIC6A_SCBSZ_2X; i++)
 	{
+		d=ctx->scnt_2x2[i];
+		h1=ctx->sqhi_2x2[i];
 		ici_y=ctx->scb_2x2_y+(i*4);
 		ici_c=ctx->scb_2x2_c+(i*2);
-
+		if(d<=0)
+			continue;
+		if(h1!=qhi)
+			continue;
 		d=BTIC6A_EncodeCompareBlock2ErrorYUV(
 			blk_y, blk_c, ici_y, ici_c, icy, icu, icv);
 		if(d<0)		break;
@@ -1512,10 +1541,17 @@ int BTIC6A_EncStaticAddBlock2Key(BTIC6A_EncodeContext *ctx,
 	if(bd>0)
 	{
 		for(i=0; i<BTIC6A_SCBSZ_2X; i++)
-			ctx->scnt_2x2[i]-=bd;
+		{
+			d=ctx->scnt_2x2[i];
+			d1=d-bd;
+			ctx->scnt_2x2[i]=d1;
+			if((d1<=0) && d)
+				{ ctx->sqhi_2x2[bi]=0; }
+		}
 	}
 
 	ctx->scnt_2x2[bi]=1;
+	ctx->sqhi_2x2[bi]=qhi;
 	ici_y=ctx->scb_2x2_y+(bi*4);
 	ici_c=ctx->scb_2x2_c+(bi*2);
 	memcpy(ici_y, blk_y, 4);
@@ -4473,7 +4509,7 @@ int BTIC6A_EncodeFrameImage(BTIC6A_EncodeContext *ctx,
 #if 0
 	sz=PostRp2_EncodeRP2TestAuto(
 		ctx->tfzbuf+12, obuf, ctx->tfbsz, osz, 
-		RP2POST_FLAGS_FAVOR_SPEED);
+		RP2POST_FLAGS_FAVOR_SPEED2);
 	if(sz>0)
 	{
 		osz2=sz+12;
@@ -4567,7 +4603,6 @@ int BTIC6A_EncodeFrameImage(BTIC6A_EncodeContext *ctx,
 		ctx->stat_idx2[12],	ctx->stat_idx2[13],
 		ctx->stat_idx2[14],	ctx->stat_idx2[15]
 	);
-
 
 	return(osz);
 }

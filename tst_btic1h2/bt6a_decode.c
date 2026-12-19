@@ -2599,7 +2599,7 @@ int BTIC6A_DecodeFrame(BTIC6A_DecodeContext *ctx,
 		}else
 		{
 //			PostRp2_DecodeBufferRp2Full(ctx->tfzbuf, z3dat, dsz, zsz);
-			PostRp2Stf_DecodeRP2(ctx->tfzbuf, z3dat, dsz, zsz);
+			PostRp2Stf_DecodeRP2(ctx->tfzbuf, z3dat+4, dsz, zsz);
 		}
 		return(BTIC6A_DecodeFrame(ctx, ctx->tfzbuf, dsz, cimg, cystr, clrs));
 	}
